@@ -1,6 +1,8 @@
 package com.iptv.app
 
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -28,9 +31,28 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+
+private val imgCache = LruCache<String, android.graphics.Bitmap>(80)
+
+@Composable fun AsyncImage(model: String, contentDescription: String?, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
+    var bmp by remember(model) { mutableStateOf(imgCache.get(model)) }
+    LaunchedEffect(model) {
+        if (bmp == null && model.startsWith("http")) bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = URL(model).openConnection() as HttpURLConnection
+                c.connectTimeout = 10000; c.readTimeout = 15000
+                val o = BitmapFactory.Options().apply { inSampleSize = 2 }
+                c.inputStream.use { BitmapFactory.decodeStream(it, null, o) }
+            }.getOrNull()?.also { imgCache.put(model, it) }
+        }
+    }
+    val b = bmp
+    if (b != null) Image(b.asImageBitmap(), contentDescription, modifier, contentScale = contentScale) else Box(modifier)
+}
 
 class Store(private val sp: SharedPreferences) {
     fun favs(): List<Item> = JSONArray(sp.getString("fav", "[]")).let { a -> (0 until a.length()).map { Item.from(a.getJSONObject(it)) } }
