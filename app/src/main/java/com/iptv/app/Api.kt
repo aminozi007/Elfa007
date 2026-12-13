@@ -7,6 +7,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
+import java.util.Locale
 
 data class Item(val id: String, val name: String, val img: String, val cat: String, val ext: String, val type: String, val rating: Double = 0.0, val added: Long = 0) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("img", img).put("cat", cat).put("ext", ext).put("type", type).put("rating", rating).put("added", added)
@@ -15,7 +16,8 @@ data class Item(val id: String, val name: String, val img: String, val cat: Stri
     }
 }
 
-data class Info(val plot: String = "", val year: String = "", val genre: String = "", val episodes: List<Pair<String, String>> = emptyList())
+data class Info(val plot: String = "", val year: String = "", val genre: String = "", val episodes: List<Pair<String, String>> = emptyList(),
+                val release: String = "", val director: String = "", val cast: String = "", val duration: String = "")
 
 class Api(val base: String, val u: String, val p: String) {
     private fun http(url: String): String {
@@ -43,15 +45,30 @@ class Api(val base: String, val u: String, val p: String) {
         }.groupBy { it.cat }
     }
 
+    fun candidates(url: String): List<String> {
+        val out = mutableListOf(url)
+        if (url.endsWith(".m3u8")) out.add(url.removeSuffix(".m3u8") + ".ts")
+        for (k in listOf("/live/", "/movie/", "/series/")) if (url.startsWith(base + k)) {
+            val rest = url.removePrefix(base + k)
+            out.add("$base/$rest")
+            if (k == "/live/") out.add("$base/${rest.substringBeforeLast('.')}")
+        }
+        return out
+    }
+
     fun url(i: Item) = if (i.type == "live") "$base/live/$u/$p/${i.id}.m3u8" else "$base/movie/$u/$p/${i.id}.${i.ext}"
 
     fun info(i: Item): Info = when (i.type) {
         "movie" -> JSONObject(http(api("get_vod_info", "&vod_id=${i.id}"))).optJSONObject("info").let {
-            Info(it?.optString("plot") ?: "", (it?.optString("releasedate") ?: "").take(4), it?.optString("genre") ?: "")
+            val rel = it?.optString("releasedate") ?: ""
+            Info(it?.optString("plot") ?: "", rel.take(4), it?.optString("genre") ?: "", emptyList(), rel, it?.optString("director") ?: "",
+                (it?.optString("cast") ?: "").ifBlank { it?.optString("actors") ?: "" }, dur(it?.optString("duration") ?: ""))
         }
         "series" -> JSONObject(http(api("get_series_info", "&series_id=${i.id}"))).let { j ->
             val n = j.optJSONObject("info")
-            Info(n?.optString("plot") ?: "", (n?.optString("releaseDate") ?: "").take(4), n?.optString("genre") ?: "", eps(j.optJSONObject("episodes")))
+            val rel = n?.optString("releaseDate") ?: ""
+            Info(n?.optString("plot") ?: "", rel.take(4), n?.optString("genre") ?: "", eps(j.optJSONObject("episodes")), rel, n?.optString("director") ?: "",
+                n?.optString("cast") ?: "", n?.optString("episode_run_time")?.takeIf { it.isNotBlank() }?.let { "$it min" } ?: "")
         }
         else -> JSONObject(http(api("get_short_epg", "&stream_id=${i.id}&limit=3"))).optJSONArray("epg_listings").let { a ->
             Info(plot = (0 until (a?.length() ?: 0)).joinToString("\n") { k ->
@@ -72,6 +89,10 @@ class Api(val base: String, val u: String, val p: String) {
         }.toList()
     }
 
+    private fun dur(s: String): String = Regex("(\\d+):(\\d+):\\d+").matchEntire(s.trim())?.destructured?.let { (h, m) ->
+        if (h.toInt() > 0) "${h.toInt()} h ${m.padStart(2, '0')}" else "${m.toInt()} min"
+    } ?: s
+
     private fun hm(ts: String) = runCatching { SimpleDateFormat("HH:mm").format(Date(ts.toLong() * 1000)) }.getOrDefault("")
     private fun b64(s: String) = runCatching { String(Base64.getDecoder().decode(s)) }.getOrDefault(s)
 }
@@ -83,3 +104,12 @@ fun List<Item>.arranged(mode: Int): List<Item> = when (mode) {
 }
 
 fun Item.addedStr(): String = if (added > 0) SimpleDateFormat("dd/MM/yyyy").format(Date(added * 1000)) else ""
+
+private val ARAB = Regex("[\\u0600-\\u06FF]|(?i)(^|[^a-z])(ar|arab\\w*|maghreb|algeri\\w*|alg[ée]rie|maroc\\w*|morocc\\w*|tunis\\w*|[ée]?gypt\\w*|saudi\\w*|khalij\\w*|gulf|liban\\w*|lebanon|syri\\w*|iraq\\w*|emirat\\w*|qatar|kuwait|libya\\w*|yemen)([^a-z]|$)")
+fun isArab(cat: String): Boolean = ARAB.containsMatchIn(cat)
+
+fun Item.stars(): String = if (rating > 0) "%.1f".format(Locale.FRANCE, rating) else ""
+
+fun Item.meta(): String = if (type == "live") "En direct" else listOfNotNull(
+    if (added > 0) SimpleDateFormat("dd/MM/yy").format(Date(added * 1000)) else null,
+    stars().ifBlank { null }?.let { "$it ★" }).joinToString(" · ")
