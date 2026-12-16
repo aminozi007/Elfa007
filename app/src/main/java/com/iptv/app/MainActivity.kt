@@ -7,12 +7,16 @@ import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.LruCache
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
@@ -46,6 +51,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -110,7 +116,9 @@ private val TRL = listOf(
     Triple("Fait", "Done", "تم"), Triple("Confirmer ?", "Confirm?", "تأكيد؟"), Triple("Oui", "Yes", "نعم"), Triple("Non", "No", "لا"),
     Triple("À propos", "About", "حول"), Triple("Version", "Version", "الإصدار"), Triple("Ouvrir dans un autre lecteur", "Open in another player", "فتح في مشغل آخر"),
     Triple("Lecture impossible", "Playback failed", "تعذر التشغيل"), Triple("Retour", "Back", "رجوع"), Triple("min restantes", "min left", "دقيقة متبقية"),
-    Triple("À reprendre", "To resume", "للمتابعة"), Triple("Compte", "Account", "الحساب")
+    Triple("À reprendre", "To resume", "للمتابعة"), Triple("Compte", "Account", "الحساب"),
+    Triple("Catégories", "Categories", "الفئات"), Triple("Reconnexion…", "Reconnecting…", "جارٍ إعادة الاتصال…"), Triple("Filtre", "Filter", "تصفية"),
+    Triple("Filtre par défaut", "Default filter", "التصفية الافتراضية"), Triple("Par année", "By year", "حسب السنة"), Triple("Année inconnue", "Unknown year", "سنة غير معروفة")
 )
 private val EN = TRL.associate { it.first to it.second }
 private val AR = TRL.associate { it.first to it.third }
@@ -140,6 +148,22 @@ class Store(private val sp: SharedPreferences) {
         l.add(0, r)
         sp.edit().putString("rec", JSONArray(l.take(20).map { JSONObject().put("item", it.item.toJson()).put("url", it.url).put("ep", it.ep) }).toString()).apply()
     }
+    fun bumpLive(i: Item) {
+        val a = JSONArray(sp.getString("livec", "[]"))
+        val out = JSONArray()
+        var found = false
+        for (k in 0 until a.length()) {
+            val o = a.getJSONObject(k)
+            if (o.getJSONObject("item").optString("id") == i.id) { o.put("n", o.optInt("n") + 1); found = true }
+            out.put(o)
+        }
+        if (!found) out.put(JSONObject().put("item", i.toJson()).put("n", 1))
+        sp.edit().putString("livec", out.toString()).apply()
+    }
+    fun topLive(n: Int = 12): List<Item> {
+        val a = JSONArray(sp.getString("livec", "[]"))
+        return (0 until a.length()).map { a.getJSONObject(it) }.sortedByDescending { it.optInt("n") }.take(n).map { Item.from(it.getJSONObject("item")) }
+    }
     fun creds(): Triple<String, String, String>? {
         val url = sp.getString("url", "") ?: ""; val u = sp.getString("u", "") ?: ""; val p = sp.getString("p", "") ?: ""
         return if (url.isNotBlank() && u.isNotBlank() && p.isNotBlank()) Triple(url, u, p) else null
@@ -149,7 +173,7 @@ class Store(private val sp: SharedPreferences) {
     fun forget() = sp.edit().remove("url").remove("u").remove("p").apply()
     fun clearHistory() {
         val e = sp.edit()
-        sp.all.keys.filter { it == "rec" || it.startsWith("pos_") || it.startsWith("dur_") }.forEach { e.remove(it) }
+        sp.all.keys.filter { it == "rec" || it == "livec" || it.startsWith("pos_") || it.startsWith("dur_") }.forEach { e.remove(it) }
         e.apply()
     }
     fun clearFavs() = sp.edit().remove("fav").apply()
@@ -191,10 +215,22 @@ fun openExternal(ctx: Context, url: String) {
 }
 
 class MainActivity : ComponentActivity() {
+    private fun hideBars() {
+        val c = WindowInsetsControllerCompat(window, window.decorView)
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.hide(WindowInsetsCompat.Type.systemBars())
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
+    }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         window.statusBarColor = 0xFF090E14.toInt()
-        window.navigationBarColor = 0xFF0D1822.toInt()
+        window.navigationBarColor = 0xFF090E14.toInt()
+        hideBars()
         val sp = getSharedPreferences("c", 0)
         setContent {
             MaterialTheme(darkColorScheme(primary = TEAL, background = BG, surface = BG, onSurface = TXT, onBackground = TXT)) {
@@ -213,15 +249,16 @@ class MainActivity : ComponentActivity() {
     var splash by remember { mutableStateOf(true) }
     var hist by remember { mutableIntStateOf(0) }
     val recent = remember(playing, hist) { store.recent() }
+    val top = remember(playing, hist) { store.topLive() }
     val lang = prefs.get("lang", "fr")
     val launch: (Play) -> Unit = { p ->
         if (prefs.bool("external", false)) { store.addRecent(Recent(p.item, p.urls[0], p.ep)); openExternal(ctx, p.urls[0]) } else playing = p
     }
     CompositionLocalProvider(LocalLang provides lang, LocalLayoutDirection provides (if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr)) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout).imePadding()) {
             val a = api
             if (a == null) Login(store) { api = it }
-            else key(a.base, a.u, a.p) { Shell(a, store, prefs, recent, launch, { api = it }, { hist++ }) { store.forget(); api = null } }
+            else key(a.base, a.u, a.p) { Shell(a, store, prefs, recent, top, launch, { api = it }, { hist++ }) { store.forget(); api = null } }
             val pl = playing
             if (pl != null) PlayerScreen(pl, store, prefs) { playing = null }
             if (splash) Splash { splash = false }
@@ -318,9 +355,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Poster(i: Item, click: () -> Unit) {
-    Column(Modifier.width(120.dp).padding(4.dp).clickable(onClick = click)) {
+    Column(Modifier.width(120.dp).padding(6.dp).clickable(onClick = click), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
-            AsyncImage(i.img, i.name, Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(8.dp)).background(SURF), contentScale = ContentScale.Crop)
+            if (i.type == "live") AsyncImage(i.img, i.name, Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(10.dp)).background(SURF).padding(10.dp), contentScale = ContentScale.Fit)
+            else AsyncImage(i.img, i.name, Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(10.dp)).background(SURF), contentScale = ContentScale.Crop)
             if (i.rating > 0) Text("★ ${i.stars()}", Modifier.align(Alignment.TopEnd).background(Color(0xCC000000)).padding(horizontal = 4.dp), fontSize = 11.sp, color = GOLD)
         }
         Text(i.name, color = TXT, maxLines = 2, fontSize = 12.sp)
@@ -330,7 +368,7 @@ class MainActivity : ComponentActivity() {
 @Composable fun Thumb(i: Item, w: Int, h: Int, r: Int, df: Int, click: () -> Unit) {
     Column(Modifier.width(w.dp).clickable(onClick = click), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         AsyncImage(i.img, i.name, Modifier.fillMaxWidth().height(h.dp).clip(RoundedCornerShape(r.dp)).background(SURF), contentScale = ContentScale.Crop)
-        Text(i.name, color = TXT, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(i.name, color = TXT, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val m = i.meta()
         Text(if (m == "En direct") tr(m) else m, color = MUT, fontSize = df.sp, maxLines = 1)
     }
@@ -386,7 +424,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable fun PageHeader(screen: Int, onTab: (Int) -> Unit, onSearch: () -> Unit) {
     val home = screen == 0
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (home) 18.dp else 22.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (home) 22.dp else 26.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             if (home) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(TEAL))
@@ -406,25 +444,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun BottomNav(active: Int, go: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(70.dp).background(NAV).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(86.dp).background(NAV).padding(horizontal = 12.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         listOf(Triple("⌂", "Accueil", 0), Triple("▣", "Live", 1), Triple("◷", "Ma liste", 4), Triple("◉", "Profil", 5)).forEach { (ic, n, id) ->
             val c = if (id == active) TEAL else MUT
-            Column(Modifier.clickable { go(id) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(ic, color = c, fontSize = 18.sp)
-                Text(tr(n), color = c, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            Column(Modifier.weight(1f).clickable { go(id) }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ic, color = c, fontSize = 30.sp)
+                Text(tr(n), color = c, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
 }
 
 // ---------- Structure principale ----------
-@Composable fun Shell(a: Api, store: Store, prefs: Prefs, recent: List<Recent>, play: (Play) -> Unit, onApi: (Api) -> Unit, onHistoryCleared: () -> Unit, logout: () -> Unit) {
+@Composable fun Shell(a: Api, store: Store, prefs: Prefs, recent: List<Recent>, top: List<Item>, play: (Play) -> Unit, onApi: (Api) -> Unit, onHistory: () -> Unit, logout: () -> Unit) {
+    val ctx = LocalContext.current
     var screen by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
     var movies by remember { mutableStateOf<Map<String, List<Item>>?>(null) }
     var series by remember { mutableStateOf<Map<String, List<Item>>?>(null) }
     var live by remember { mutableStateOf<Map<String, List<Item>>?>(null) }
     var sel by remember { mutableStateOf<Item?>(null) }
+    var liveSel by remember { mutableStateOf<Item?>(null) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var favs by remember { mutableStateOf(store.favs()) }
@@ -443,6 +483,13 @@ class MainActivity : ComponentActivity() {
     val m0 = movies; val s0b = series; val l0 = live
     val failed = m0 != null && s0b != null && l0 != null && m0.isEmpty() && s0b.isEmpty() && l0.isEmpty()
     val ts = prefs.get("livefmt", "m3u8") == "ts"
+    val playLive: (Item) -> Unit = { ch ->
+        if (prefs.bool("external", false)) {
+            val u = a.playUrls(ch, ts)[0]
+            store.bumpLive(ch); store.addRecent(Recent(ch, u, "")); openExternal(ctx, u); onHistory()
+        } else liveSel = ch
+    }
+    val pick: (Item) -> Unit = { if (it.type == "live") playLive(it) else sel = it }
     val q = query.trim()
     val results: List<Item>? = if (searching && q.isNotEmpty() && screen < 4) {
         val src: List<Item> = when (screen) {
@@ -454,94 +501,88 @@ class MainActivity : ComponentActivity() {
         src.filter { it.name.contains(q, true) }.take(300)
     } else null
     val s0 = sel
-    Column(Modifier.fillMaxSize().background(BG)) {
-        Box(Modifier.weight(1f)) {
-            if (s0 != null) Detail(a, s0, favs.any { it.id == s0.id && it.type == s0.type }, ts, { store.toggle(s0); favs = store.favs() }, play) { sel = null }
-            else if (screen < 4) Column(Modifier.fillMaxSize()) {
-                PageHeader(screen, { goTo(it, null) }) { searching = !searching; if (!searching) query = "" }
-                if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                    placeholder = { Text(tr("Rechercher")) }, singleLine = true)
-                Box(Modifier.weight(1f)) {
-                    if (results != null) Grid(results) { sel = it }
-                    else if (failed && screen == 0) Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                        Text(tr("Impossible de charger le catalogue"), color = TXT, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("Réessayer", true) { reload++ }
-                            Pill("Modifier le serveur", false) { goTo(6, null) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(BG)) {
+            Box(Modifier.weight(1f)) {
+                if (s0 != null) Detail(a, s0, favs.any { it.id == s0.id && it.type == s0.type }, ts, { store.toggle(s0); favs = store.favs() }, play) { sel = null }
+                else if (screen < 4) Column(Modifier.fillMaxSize()) {
+                    PageHeader(screen, { goTo(it, null) }) { searching = !searching; if (!searching) query = "" }
+                    if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        placeholder = { Text(tr("Rechercher")) }, singleLine = true)
+                    Box(Modifier.weight(1f)) {
+                        if (results != null) Grid(results, pick)
+                        else if (failed && screen == 0) Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                            Text(tr("Impossible de charger le catalogue"), color = TXT, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Pill("Réessayer", true) { reload++ }
+                                Pill("Modifier le serveur", false) { goTo(6, null) }
+                            }
+                        }
+                        else when (screen) {
+                            0 -> HomeContent(a, store, fm, fs, fl, recent, top, ts, pick, play, playLive, { s, c -> goTo(s, c) })
+                            1 -> key(1) { Catalog("live", fl, recent, pendingCat, prefs, pick) }
+                            2 -> key(2) { Catalog("movie", fm, recent, pendingCat, prefs, pick) }
+                            else -> key(3) { Catalog("series", fs, recent, pendingCat, prefs, pick) }
                         }
                     }
-                    else when (screen) {
-                        0 -> HomeContent(a, store, fm, fs, fl, recent, ts, { sel = it }, play, { s, c -> goTo(s, c) })
-                        1 -> key(1) { Catalog("live", fl, recent, pendingCat, prefs) { sel = it } }
-                        2 -> key(2) { Catalog("movie", fm, recent, pendingCat, prefs) { sel = it } }
-                        else -> key(3) { Catalog("series", fs, recent, pendingCat, prefs) { sel = it } }
-                    }
                 }
+                else if (screen == 4) Column(Modifier.fillMaxSize()) {
+                    Text(tr("Ma liste"), color = TXT, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 16.dp))
+                    Grid(favs, pick)
+                }
+                else if (screen == 5) ProfilePage(a, { goTo(it, null) }, logout)
+                else SettingsPage(a, store, prefs, onApi, { reload++ }, { favs = store.favs(); onHistory() }) { screen = 5 }
             }
-            else if (screen == 4) Column(Modifier.fillMaxSize()) {
-                Text(tr("Ma liste"), color = TXT, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp))
-                Grid(favs) { sel = it }
-            }
-            else if (screen == 5) ProfilePage(a, { goTo(it, null) }, logout)
-            else SettingsPage(a, store, prefs, onApi, { reload++ }, { favs = store.favs(); onHistoryCleared() }) { screen = 5 }
+            BottomNav(when (screen) { 1 -> 1; 4 -> 4; 5, 6 -> 5; else -> 0 }) { goTo(it, null) }
         }
-        BottomNav(when (screen) { 1 -> 1; 4 -> 4; 5, 6 -> 5; else -> 0 }) { goTo(it, null) }
+        val ls = liveSel
+        if (ls != null) LivePlayer(a, store, prefs, fl ?: emptyMap(), ls) { liveSel = null; onHistory() }
+    }
+}
+
+@Composable fun LiveTile(ch: Item, click: () -> Unit) {
+    Column(Modifier.width(116.dp).clickable(onClick = click), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(Modifier.fillMaxWidth().height(68.dp).clip(RoundedCornerShape(12.dp)).background(SURF), Alignment.Center) {
+            AsyncImage(ch.img, ch.name, Modifier.fillMaxSize().padding(10.dp), contentScale = ContentScale.Fit)
+        }
+        Text(ch.name, color = TXT, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable fun HomeContent(a: Api, store: Store, movies: Map<String, List<Item>>?, series: Map<String, List<Item>>?, live: Map<String, List<Item>>?,
-                            recent: List<Recent>, ts: Boolean, pick: (Item) -> Unit, play: (Play) -> Unit, goTo: (Int, String?) -> Unit) {
-    val lcats = remember(live) { live?.keys?.take(3) ?: emptyList() }
-    var lsel by remember { mutableIntStateOf(0) }
-    val ch: Item? = lcats.getOrNull(lsel)?.let { live?.get(it) }?.firstOrNull()
-    var epg by remember(ch) { mutableStateOf("") }
-    LaunchedEffect(ch) { epg = ""; if (ch != null) epg = withContext(Dispatchers.IO) { runCatching { a.info(ch).plot }.getOrDefault("") } }
+                            recent: List<Recent>, top: List<Item>, ts: Boolean, pick: (Item) -> Unit, play: (Play) -> Unit, playLive: (Item) -> Unit, goTo: (Int, String?) -> Unit) {
+    val liveList = remember(top, live) { if (top.isNotEmpty()) top else (live?.values?.flatten()?.take(10) ?: emptyList()) }
     val mv = remember(movies) { (movies?.values?.flatten() ?: emptyList()).filter { it.added > 0 }.arranged(1).take(12) }
     val sr = remember(series) { (series?.values?.flatten() ?: emptyList()).filter { it.added > 0 }.arranged(1).take(12) }
     val genres = remember(movies) { movies?.keys?.filter { !isArab(it) }?.take(12) ?: emptyList() }
     fun resume(r: Recent) = play(Play(r.item, a.candidates(r.url), r.ep))
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (ch != null) item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(14.dp)).background(SURF), Alignment.Center) {
-                    AsyncImage(ch.img, ch.name, Modifier.fillMaxSize().padding(10.dp), contentScale = ContentScale.Fit)
-                }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(30.dp)) {
+        if (liveList.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(tr("Live maintenant"), color = TXT, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Box(Modifier.clip(RoundedCornerShape(18.dp)).background(RED).padding(9.dp)) { Text(tr("EN DIRECT"), color = MUT, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
+                    Text(tr("Live maintenant"), color = TXT, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Box(Modifier.clip(RoundedCornerShape(18.dp)).background(RED).padding(horizontal = 10.dp, vertical = 6.dp)) { Text(tr("EN DIRECT"), color = TXT, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    itemsIndexed(lcats) { i, n ->
-                        Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if (i == lsel) Color(0xFF173B3B) else Color(0xFF121C26)).clickable { lsel = i }.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                            Text(n, color = if (i == lsel) Color(0xFF33D6C2) else Color(0xFFBDC9D4), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        }
-                    }
-                }
-                Text(epg.lines().firstOrNull { it.isNotBlank() } ?: tr("En direct"), color = MUT, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Text(ch.name, color = GOLD, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Pill("▶  Regarder", true) { play(Play(ch, a.playUrls(ch, ts))) }
-                }
-                RecentCard("Récemment regardé · Live", recent.firstOrNull { it.item.type == "live" }, store) { resume(it) }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(liveList) { ch -> LiveTile(ch) { playLive(ch) } } }
             }
         }
         if (mv.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionTitle("Derniers ajouts · Films", 16, "Tout voir  ›") { goTo(2, "Derniers ajouts") }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(mv) { Thumb(it, 96, 102, 9, 9) { pick(it) } } }
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionTitle("Derniers ajouts · Films", 18, "Tout voir  ›") { goTo(2, "Derniers ajouts") }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(mv) { Thumb(it, 104, 112, 10, 9) { pick(it) } } }
                 RecentCard("Films récemment regardés", recent.firstOrNull { it.item.type == "movie" }, store) { resume(it) }
             }
         }
         if (genres.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                SectionTitle("Explorer par genre", 16, "Tout voir  ›") { goTo(2, null) }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) { items(genres) { g -> Pill(g, false) { goTo(2, g) } } }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTitle("Explorer par genre", 18, "Tout voir  ›") { goTo(2, null) }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(genres) { g -> Pill(g, false) { goTo(2, g) } } }
             }
         }
         if (sr.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                SectionTitle("Derniers ajouts · Séries", 16, "Tout voir  ›") { goTo(3, "Derniers ajouts") }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) { items(sr) { Thumb(it, 99, 58, 8, 9) { pick(it) } } }
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionTitle("Derniers ajouts · Séries", 18, "Tout voir  ›") { goTo(3, "Derniers ajouts") }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(sr) { Thumb(it, 120, 70, 10, 9) { pick(it) } } }
                 RecentCard("Séries récemment regardées", recent.firstOrNull { it.item.type == "series" }, store) { resume(it) }
             }
         }
@@ -550,49 +591,53 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Section(title: String, list: List<Item>, mode: Int, scale: Float, open: () -> Unit, pick: (Item) -> Unit) {
-    if (mode == 1) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(CARD).clickable(onClick = open)
-        .padding(start = 14.dp, end = 13.dp, top = 13.dp, bottom = 13.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(tr(title), color = TXT, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text("›", color = TEAL, fontSize = 18.sp)
-    } else Column(Modifier.padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.padding(horizontal = 20.dp)) { SectionTitle(title, 14, "Tout voir  ›", open) }
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list) { Thumb(it, (112 * scale).toInt(), (76 * scale).toInt(), 8, 8) { pick(it) } }
+    if (mode == 1) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(CARD).clickable(onClick = open)
+        .padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 15.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(tr(title), color = TXT, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("›", color = TEAL, fontSize = 20.sp)
+    } else Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.padding(horizontal = 20.dp)) { SectionTitle(title, 15, "Tout voir  ›", open) }
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(list) { Thumb(it, (120 * scale).toInt(), (80 * scale).toInt(), 10, 9) { pick(it) } }
         }
     }
 }
 
 @Composable fun Catalog(kind: String, data: Map<String, List<Item>>?, recent: List<Recent>, initialCat: String?, prefs: Prefs, pick: (Item) -> Unit) {
     val vod = kind != "live"
-    var mode by remember { mutableIntStateOf(prefs.get("mode", "0").toIntOrNull() ?: 0) }
-    var sort by remember { mutableIntStateOf(prefs.get("sort", "0").toIntOrNull() ?: 0) }
+    var filter by remember { mutableIntStateOf((prefs.get("filter", "0").toIntOrNull() ?: 0).let { if (!vod && it > 1) 0 else it }) }
+    var menu by remember { mutableStateOf(false) }
     var cat by remember { mutableStateOf(initialCat) }
     var group by remember { mutableStateOf(false) }
     BackHandler(enabled = cat != null || group) { if (cat != null) cat = null else group = false }
     val scale = when (prefs.get("thumb", "1")) { "0" -> 0.88f; "2" -> 1.15f; else -> 1f }
     val d = data
-    val ord = if (sort == 0) 1 else 2
     val rec: List<Item> = remember(recent, kind) { recent.filter { it.item.type == kind }.map { it.item }.distinctBy { it.id } }
     val arabMap: Map<String, List<Item>> = remember(d) { if (vod) (d?.filterKeys { isArab(it) } ?: emptyMap()) else emptyMap() }
     val normal: Map<String, List<Item>> = remember(d) { d?.filterKeys { !vod || !isArab(it) } ?: emptyMap() }
     val latest: List<Item> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).filter { it.added > 0 }.arranged(1).take(50) else emptyList() }
     val arabAll: List<Item> = remember(arabMap) { arabMap.values.flatten() }
-    fun itemsOf(name: String): List<Item> = if (group) (d?.get(name) ?: emptyList()) else when (name) {
-        "Récemment regardés" -> rec
-        "Derniers ajouts" -> latest
-        "Arabe" -> arabAll
+    val years: Map<String, List<Item>> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).byYear() else emptyMap() }
+    val best: List<Item> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).filter { it.rating > 0 }.arranged(2).take(300) else emptyList() }
+    fun itemsOf(name: String): List<Item> = if (group) (d?.get(name) ?: emptyList()) else when {
+        filter == 3 -> years[name] ?: emptyList()
+        name == "Récemment regardés" -> rec
+        name == "Derniers ajouts" -> latest
+        name == "Arabe" -> arabAll
         else -> d?.get(name) ?: emptyList()
     }
     val c = cat
+    val labels = listOf("Carrousels", "Titres seuls", "Meilleures notes", "Par année")
+    val rows = if (filter == 1) 1 else 0
     Column(Modifier.fillMaxSize()) {
         if (c == null && !group) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp), Arrangement.SpaceBetween) {
-                Pill("Carrousels", mode == 0) { mode = 0 }
-                Pill("Titres seuls", mode == 1) { mode = 1 }
-            }
-            if (vod) Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), Arrangement.spacedBy(7.dp)) {
-                Pill("Date d’ajout  ↓", sort == 0) { sort = 0 }
-                Pill("Meilleures notes", sort == 1) { sort = 1 }
+            Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                Pill(tr("Filtre") + " : " + tr(labels[filter]) + "  ▾", true) { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    labels.forEachIndexed { i, l ->
+                        if (vod || i < 2) DropdownMenuItem(text = { Text(tr(l)) }, onClick = { filter = i; menu = false; cat = null; group = false })
+                    }
+                }
             }
         } else Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ if (cat != null) cat = null else group = false }) { Text(tr("‹ Retour"), color = TEAL) }
@@ -602,15 +647,17 @@ class MainActivity : ComponentActivity() {
             d == null -> Loader()
             c != null -> {
                 val base = itemsOf(c)
-                Grid(if (vod && c != "Derniers ajouts" && c != "Récemment regardés") base.arranged(ord) else base) { pick(it) }
+                Grid(if (vod && filter != 3 && c != "Récemment regardés" && c != "Derniers ajouts") base.arranged(1) else base, pick)
             }
-            group -> LazyColumn { arabMap.forEach { (k, l) -> item { Section(k, l.arranged(ord).take(60), mode, scale, { cat = k }, pick) } } }
+            group -> LazyColumn { arabMap.forEach { (k, l) -> item { Section(k, l.arranged(1).take(60), rows, scale, { cat = k }, pick) } } }
             d.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("Aucun contenu"), color = MUT) }
+            vod && filter == 2 -> Grid(best, pick)
+            vod && filter == 3 -> LazyColumn { years.forEach { (k, l) -> item { Section(k, l.take(40), 0, scale, { cat = k }, pick) } } }
             else -> LazyColumn {
-                if (rec.isNotEmpty()) item { Section("Récemment regardés", rec.take(30), mode, scale, { cat = "Récemment regardés" }, pick) }
-                if (latest.isNotEmpty()) item { Section("Derniers ajouts", latest.take(30), mode, scale, { cat = "Derniers ajouts" }, pick) }
-                if (arabAll.isNotEmpty()) item { Section("Arabe", arabAll.arranged(ord).take(30), mode, scale, { group = true }, pick) }
-                normal.forEach { (k, l) -> item { Section(k, if (vod) l.arranged(ord).take(60) else l.take(60), mode, scale, { cat = k }, pick) } }
+                if (rec.isNotEmpty()) item { Section("Récemment regardés", rec.take(30), rows, scale, { cat = "Récemment regardés" }, pick) }
+                if (latest.isNotEmpty()) item { Section("Derniers ajouts", latest.take(30), rows, scale, { cat = "Derniers ajouts" }, pick) }
+                if (arabAll.isNotEmpty()) item { Section("Arabe", arabAll.arranged(1).take(30), rows, scale, { group = true }, pick) }
+                normal.forEach { (k, l) -> item { Section(k, if (vod) l.arranged(1).take(60) else l.take(60), rows, scale, { cat = k }, pick) } }
             }
         }
     }
@@ -747,10 +794,8 @@ fun tr0(s: String) = s
         }
         SCard("Langue") { Choice(listOf("fr" to "Français", "en" to "English", "ar" to "العربية"), prefs.get("lang", "fr")) { prefs.set("lang", it) } }
         SCard("Affichage") {
-            SLabel("Mode d’affichage par défaut")
-            Choice(listOf("0" to "Carrousels", "1" to "Titres seuls"), prefs.get("mode", "0")) { prefs.set("mode", it) }
-            SLabel("Tri par défaut")
-            Choice(listOf("0" to "Date d’ajout", "1" to "Notes"), prefs.get("sort", "0")) { prefs.set("sort", it) }
+            SLabel("Filtre par défaut")
+            Choice(listOf("0" to "Carrousels", "1" to "Titres seuls", "2" to "Meilleures notes", "3" to "Par année"), prefs.get("filter", "0")) { prefs.set("filter", it) }
             SLabel("Taille des vignettes")
             Choice(listOf("0" to "Petite", "1" to "Normale", "2" to "Grande"), prefs.get("thumb", "1")) { prefs.set("thumb", it) }
         }
@@ -781,6 +826,27 @@ fun tr0(s: String) = s
 }
 
 // ---------- Lecteur ----------
+fun userAgent(prefs: Prefs): String = when (prefs.get("ua", "vlc")) {
+    "chrome" -> "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    "exo" -> "ExoPlayerLib/1.3.1"
+    else -> "VLC/3.0.20 LibVLC/3.0.20"
+}
+
+fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
+    val msf = DefaultMediaSourceFactory(http).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+    return ExoPlayer.Builder(ctx).setMediaSourceFactory(msf).build()
+}
+
+@Composable fun PlayerWindow(land: Boolean) {
+    val act = LocalContext.current.findActivity()
+    DisposableEffect(Unit) {
+        val prev = act?.requestedOrientation
+        if (land && act != null) act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { act?.requestedOrientation = prev ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+}
+
 @Composable fun PlayerScreen(p: Play, store: Store, prefs: Prefs, close: () -> Unit) {
     val ctx = LocalContext.current
     val urls = p.urls
@@ -789,16 +855,10 @@ fun tr0(s: String) = s
     var err by remember { mutableStateOf("") }
     var idx by remember { mutableIntStateOf(0) }
     var buffering by remember { mutableStateOf(true) }
-    val ua = when (prefs.get("ua", "vlc")) {
-        "chrome" -> "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-        "exo" -> "ExoPlayerLib/1.3.1"
-        else -> "VLC/3.0.20 LibVLC/3.0.20"
-    }
     val resume = prefs.bool("autoresume", true)
-    val land = prefs.bool("landscape", true)
+    PlayerWindow(prefs.bool("landscape", true))
     val ex = remember {
-        val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
-        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply {
+        buildPlayer(ctx, userAgent(prefs)).apply {
             setMediaItem(MediaItem.fromUri(url)); prepare()
             if (!live && resume) seekTo(store.pos(url))
             playWhenReady = true
@@ -818,24 +878,12 @@ fun tr0(s: String) = s
         if (d > 0) store.setDur(url, d)
         store.setPos(url, if (d > 0 && ex.currentPosition > d - 30000) 0L else ex.currentPosition)
     }
-    val act = ctx.findActivity()
-    DisposableEffect(Unit) {
-        val prev = act?.requestedOrientation
-        if (land && act != null) act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        val c = act?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
-        c?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        c?.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose {
-            act?.requestedOrientation = prev ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            c?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
     LaunchedEffect(Unit) { store.addRecent(Recent(p.item, url, p.ep)) }
     LaunchedEffect(Unit) { while (true) { delay(5000); save() } }
     DisposableEffect(Unit) { onDispose { save(); ex.release() } }
     BackHandler(onBack = close)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView({ PlayerView(it).apply { player = ex } }, Modifier.fillMaxSize())
+        AndroidView({ PlayerView(it).apply { player = ex; keepScreenOn = true } }, Modifier.fillMaxSize())
         if (buffering && err.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center), color = TEAL)
         if (err.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tr("Lecture impossible"), color = RED, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -845,6 +893,86 @@ fun tr0(s: String) = s
                 Pill("Ouvrir dans un autre lecteur", false) { openExternal(ctx, url) }
             }
             Pill("Retour", false, close)
+        }
+    }
+}
+
+@Composable fun ChannelRow(ch: Item, current: Boolean, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (current) SEL else Color.Transparent).clickable(onClick = click).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(ch.img, ch.name, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(SURF).padding(4.dp), contentScale = ContentScale.Fit)
+        Spacer(Modifier.width(12.dp))
+        Text(ch.name, color = if (current) TEAL else TXT, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// Mode Live : lecture continue, changement de chaîne ou de catégorie sans quitter le direct
+@Composable fun LivePlayer(a: Api, store: Store, prefs: Prefs, live: Map<String, List<Item>>, start: Item, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ts = prefs.get("livefmt", "m3u8") == "ts"
+    var cur by remember { mutableStateOf(start) }
+    var cat by remember { mutableStateOf(if (live.containsKey(start.cat)) start.cat else (live.keys.firstOrNull() ?: start.cat)) }
+    var panel by remember { mutableStateOf(false) }
+    var view by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf("") }
+    var buffering by remember { mutableStateOf(true) }
+    var urls by remember { mutableStateOf(a.playUrls(start, ts)) }
+    var idx by remember { mutableIntStateOf(0) }
+    PlayerWindow(prefs.bool("landscape", true))
+    val ex = remember { buildPlayer(ctx, userAgent(prefs)) }
+    fun load(i: Int) { idx = i; ex.setMediaItem(MediaItem.fromUri(urls[i])); ex.prepare(); ex.playWhenReady = true }
+    fun tune(ch: Item) {
+        cur = ch; status = ""; urls = a.playUrls(ch, ts)
+        store.bumpLive(ch); store.addRecent(Recent(ch, urls[0], ""))
+        load(0)
+    }
+    DisposableEffect(ex) {
+        val l = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) status = ""
+                if (state == Player.STATE_ENDED) { status = "Reconnexion…"; scope.launch { delay(1500); load(0) } }
+            }
+            override fun onPlayerError(e: PlaybackException) {
+                if (idx + 1 < urls.size) load(idx + 1)
+                else { status = "Reconnexion…"; scope.launch { delay(2500); load(0) } }
+            }
+        }
+        ex.addListener(l)
+        onDispose { ex.removeListener(l); ex.release() }
+    }
+    LaunchedEffect(Unit) { store.bumpLive(start); store.addRecent(Recent(start, urls[0], "")); load(0) }
+    BackHandler { if (panel) { if (view == 0) view = 1 else panel = false } else close() }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView({ PlayerView(it).apply { player = ex; useController = false; keepScreenOn = true } }, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { panel = !panel; view = 0 } })
+        if (buffering || status.isNotEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(color = TEAL)
+            if (status.isNotEmpty()) Text(tr(status), color = TXT, fontSize = 12.sp)
+        }
+        if (!panel) Row(Modifier.align(Alignment.TopStart).padding(16.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x99000000)).clickable { panel = true; view = 0 }
+            .padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("☰", color = TXT, fontSize = 18.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(cur.name, color = TXT, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+        }
+        if (panel) Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(300.dp).background(Color(0xF2090E14)).pointerInput(Unit) { detectTapGestures { } }) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (view == 0) Text("‹", color = TEAL, fontSize = 30.sp, modifier = Modifier.clickable { view = 1 }.padding(end = 12.dp))
+                Text(if (view == 0) cat else tr("Catégories"), color = TXT, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("✕", color = MUT, fontSize = 18.sp, modifier = Modifier.clickable { panel = false })
+            }
+            LazyColumn(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (view == 0) items(live[cat] ?: emptyList()) { ch -> ChannelRow(ch, ch.id == cur.id) { tune(ch); panel = false } }
+                else items(live.keys.toList()) { k ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (k == cat) SEL else Color.Transparent).clickable { cat = k; view = 0 }.padding(14.dp),
+                        Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(k, color = if (k == cat) TEAL else TXT, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${live[k]?.size ?: 0}", color = MUT, fontSize = 11.sp)
+                    }
+                }
+            }
         }
     }
 }
