@@ -9,10 +9,10 @@ import java.util.Base64
 import java.util.Date
 import java.util.Locale
 
-data class Item(val id: String, val name: String, val img: String, val cat: String, val ext: String, val type: String, val rating: Double = 0.0, val added: Long = 0) {
-    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("img", img).put("cat", cat).put("ext", ext).put("type", type).put("rating", rating).put("added", added)
+data class Item(val id: String, val name: String, val img: String, val cat: String, val ext: String, val type: String, val rating: Double = 0.0, val added: Long = 0, val year: Int = 0) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("img", img).put("cat", cat).put("ext", ext).put("type", type).put("rating", rating).put("added", added).put("year", year)
     companion object {
-        fun from(o: JSONObject) = Item(o.optString("id"), o.optString("name"), o.optString("img"), o.optString("cat"), o.optString("ext", "mp4"), o.optString("type"), o.optDouble("rating", 0.0), o.optLong("added", 0))
+        fun from(o: JSONObject) = Item(o.optString("id"), o.optString("name"), o.optString("img"), o.optString("cat"), o.optString("ext", "mp4"), o.optString("type"), o.optDouble("rating", 0.0), o.optLong("added", 0), o.optInt("year", 0))
     }
 }
 
@@ -43,7 +43,8 @@ class Api(val base: String, val u: String, val p: String) {
             Item(o.optString(if (ser) "series_id" else "stream_id"), o.optString("name"), o.optString(if (ser) "cover" else "stream_icon"),
                 cats[o.optString("category_id")] ?: "Autres", o.optString("container_extension", "mp4"), type,
                 o.optString("rating").toDoubleOrNull() ?: 0.0,
-                o.optString("added").toLongOrNull() ?: o.optString("last_modified").toLongOrNull() ?: 0L)
+                o.optString("added").toLongOrNull() ?: o.optString("last_modified").toLongOrNull() ?: 0L,
+                guessYear(o.optString("name"), o.optString("releaseDate").ifBlank { o.optString("release_date") }.ifBlank { o.optString("releasedate") }.ifBlank { o.optString("year") }))
         }.groupBy { it.cat }
     }
 
@@ -123,8 +124,25 @@ fun isArab(cat: String): Boolean = ARAB.containsMatchIn(cat)
 fun Item.stars(): String = if (rating > 0) "%.1f".format(Locale.FRANCE, rating) else ""
 
 fun Item.meta(): String = if (type == "live") "En direct" else listOfNotNull(
-    if (added > 0) SimpleDateFormat("dd/MM/yy").format(Date(added * 1000)) else null,
+    if (year > 0) year.toString() else if (added > 0) SimpleDateFormat("dd/MM/yy").format(Date(added * 1000)) else null,
     stars().ifBlank { null }?.let { "$it ★" }).joinToString(" · ")
 
 private val ADULT = Regex("(?i)(xxx|adult|porn|18\\s*\\+|\\+\\s*18|erotic|[ée]rotique|nsfw|\\bsex(e|y)?\\b)|للكبار")
 fun isAdult(cat: String): Boolean = ADULT.containsMatchIn(cat)
+
+private val YEAR_ANY = Regex("((?:19|20)\\d{2})")
+private val YEAR_PAREN = Regex("[(\\[]((?:19|20)\\d{2})[)\\]]")
+private val YEAR_END = Regex("[\\s\\-]((?:19|20)\\d{2})\\s*$")
+
+fun guessYear(name: String, rel: String = ""): Int {
+    YEAR_ANY.find(rel)?.value?.toIntOrNull()?.takeIf { it in 1900..2030 }?.let { return it }
+    return (YEAR_PAREN.find(name) ?: YEAR_END.find(name))?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1900..2030 } ?: 0
+}
+
+fun List<Item>.byYear(): Map<String, List<Item>> {
+    val g = groupBy { it.year }
+    val m = linkedMapOf<String, List<Item>>()
+    g.keys.filter { it > 0 }.sortedDescending().forEach { y -> m[y.toString()] = g[y]!!.sortedByDescending { it.added } }
+    g[0]?.let { m["Année inconnue"] = it }
+    return m
+}
