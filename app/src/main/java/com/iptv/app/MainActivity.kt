@@ -23,15 +23,25 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -118,7 +128,9 @@ private val TRL = listOf(
     Triple("Lecture impossible", "Playback failed", "تعذر التشغيل"), Triple("Retour", "Back", "رجوع"), Triple("min restantes", "min left", "دقيقة متبقية"),
     Triple("À reprendre", "To resume", "للمتابعة"), Triple("Compte", "Account", "الحساب"),
     Triple("Catégories", "Categories", "الفئات"), Triple("Reconnexion…", "Reconnecting…", "جارٍ إعادة الاتصال…"), Triple("Filtre", "Filter", "تصفية"),
-    Triple("Filtre par défaut", "Default filter", "التصفية الافتراضية"), Triple("Par année", "By year", "حسب السنة"), Triple("Année inconnue", "Unknown year", "سنة غير معروفة")
+    Triple("Filtre par défaut", "Default filter", "التصفية الافتراضية"), Triple("Par année", "By year", "حسب السنة"), Triple("Année inconnue", "Unknown year", "سنة غير معروفة"),
+    Triple("Par catégorie", "By category", "حسب الفئة"), Triple("Derniers ajoutés", "Recently added", "المضافة مؤخرًا"), Triple("Ordre A → Z", "A → Z order", "ترتيب أ → ي"),
+    Triple("Plus anciens d’abord", "Oldest first", "الأقدم أولاً"), Triple("Vue par défaut", "Default view", "العرض الافتراضي"), Triple("Vue", "View", "العرض")
 )
 private val EN = TRL.associate { it.first to it.second }
 private val AR = TRL.associate { it.first to it.third }
@@ -422,34 +434,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun PageHeader(screen: Int, onTab: (Int) -> Unit, onSearch: () -> Unit) {
-    val home = screen == 0
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (home) 22.dp else 26.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            if (home) Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(TEAL))
-                Spacer(Modifier.width(7.dp))
-                Text("NOVA+", color = TXT, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            } else Text(tr(listOf("", "Live", "Films", "Séries")[screen]), color = TXT, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            if (home) Box(Modifier.size(38.dp).clip(CircleShape).background(SURF).clickable(onClick = onSearch), Alignment.Center) { Text("⌕", color = TXT, fontSize = 24.sp) }
-            else Text("⌕", color = TXT, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onSearch))
+@Composable fun TopBar(onSearch: () -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(TEAL))
+                Spacer(Modifier.width(8.dp))
+                Text("NOVA+", color = TXT, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.size(38.dp).clip(CircleShape).background(SURF).clickable(onClick = onSearch), Alignment.Center) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = TXT, modifier = Modifier.size(22.dp))
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Accueil", "Live", "Films", "Séries").forEachIndexed { i, n ->
-                val label = tr(n)
-                Pill(if (home) label.uppercase() else label, screen == i) { onTab(i) }
+        Box(Modifier.fillMaxWidth().height(1.5.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, TEAL, TEAL, Color.Transparent))))
+    }
+}
+
+@Composable fun TabsRow(screen: Int, onTab: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Accueil", "Live", "Films", "Séries").forEachIndexed { i, n ->
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (screen == i) SEL else SURF).clickable { onTab(i) }.padding(vertical = 10.dp), Alignment.Center) {
+                Text(tr(n), color = if (screen == i) TEAL else MUT, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
     }
 }
 
 @Composable fun BottomNav(active: Int, go: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(86.dp).background(NAV).padding(horizontal = 12.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-        listOf(Triple("⌂", "Accueil", 0), Triple("▣", "Live", 1), Triple("◷", "Ma liste", 4), Triple("◉", "Profil", 5)).forEach { (ic, n, id) ->
-            val c = if (id == active) TEAL else MUT
-            Column(Modifier.weight(1f).clickable { go(id) }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(ic, color = c, fontSize = 30.sp)
-                Text(tr(n), color = c, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    Row(Modifier.fillMaxWidth().height(54.dp).background(NAV), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        listOf(Triple(Icons.Rounded.Home, "Accueil", 0), Triple(Icons.Rounded.LiveTv, "Live", 1), Triple(Icons.Rounded.Bookmark, "Ma liste", 4), Triple(Icons.Rounded.Person, "Profil", 5)).forEach { (ic, n, id) ->
+            Box(Modifier.weight(1f).fillMaxHeight().clickable { go(id) }, Alignment.Center) {
+                Icon(ic, contentDescription = tr(n), tint = if (id == active) TEAL else MUT, modifier = Modifier.size(26.dp))
             }
         }
     }
@@ -501,12 +516,16 @@ class MainActivity : ComponentActivity() {
         src.filter { it.name.contains(q, true) }.take(300)
     } else null
     val s0 = sel
+    val onSearch: () -> Unit = {
+        if (screen >= 4 || sel != null) { goTo(0, null); searching = true } else { searching = !searching; if (!searching) query = "" }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(BG)) {
+            TopBar(onSearch)
             Box(Modifier.weight(1f)) {
                 if (s0 != null) Detail(a, s0, favs.any { it.id == s0.id && it.type == s0.type }, ts, { store.toggle(s0); favs = store.favs() }, play) { sel = null }
                 else if (screen < 4) Column(Modifier.fillMaxSize()) {
-                    PageHeader(screen, { goTo(it, null) }) { searching = !searching; if (!searching) query = "" }
+                    TabsRow(screen) { goTo(it, null) }
                     if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                         placeholder = { Text(tr("Rechercher")) }, singleLine = true)
                     Box(Modifier.weight(1f)) {
@@ -590,23 +609,90 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun Section(title: String, list: List<Item>, mode: Int, scale: Float, open: () -> Unit, pick: (Item) -> Unit) {
-    if (mode == 1) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(CARD).clickable(onClick = open)
+@Composable fun Section(title: String, list: List<Item>, mode: Int, scale: Float, open: (() -> Unit)?, pick: (Item) -> Unit) {
+    if (mode == 1) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(CARD).clickable { open?.invoke() }
         .padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 15.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(tr(title), color = TXT, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text("›", color = TEAL, fontSize = 20.sp)
     } else Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.padding(horizontal = 20.dp)) { SectionTitle(title, 15, "Tout voir  ›", open) }
+        Box(Modifier.padding(horizontal = 20.dp)) { SectionTitle(title, 15, if (open != null) "Tout voir  ›" else "", open ?: {}) }
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list) { Thumb(it, (120 * scale).toInt(), (80 * scale).toInt(), 10, 9) { pick(it) } }
         }
     }
 }
 
+@Composable fun ToolIcon(icon: ImageVector, active: Boolean, desc: String, click: () -> Unit) {
+    Box(Modifier.size(38.dp).clip(CircleShape).background(if (active) SEL else SURF).clickable(onClick = click), Alignment.Center) {
+        Icon(icon, contentDescription = desc, tint = if (active) TEAL else TXT, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable fun Toolbar(view: Int, filter: Int, vod: Boolean, setView: (Int) -> Unit, setFilter: (Int) -> Unit) {
+    var m1 by remember { mutableStateOf(false) }
+    var m2 by remember { mutableStateOf(false) }
+    val views = listOf("Carrousels", "Titres seuls")
+    val filters = listOf("Par catégorie", "Derniers ajoutés", "Meilleures notes", "Par année", "Ordre A → Z", "Plus anciens d’abord")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box {
+            ToolIcon(Icons.Rounded.Visibility, false, "Vue") { m1 = true }
+            DropdownMenu(expanded = m1, onDismissRequest = { m1 = false }) {
+                views.forEachIndexed { i, l -> DropdownMenuItem(text = { Text(tr(l), color = if (i == view) TEAL else TXT) }, onClick = { setView(i); m1 = false }) }
+            }
+        }
+        Box {
+            ToolIcon(Icons.Rounded.FilterAlt, filter != 0, "Filtre") { m2 = true }
+            DropdownMenu(expanded = m2, onDismissRequest = { m2 = false }) {
+                filters.forEachIndexed { i, l ->
+                    if (vod || i == 0 || i == 4) DropdownMenuItem(text = { Text(tr(l), color = if (i == filter) TEAL else TXT) }, onClick = { setFilter(i); m2 = false })
+                }
+            }
+        }
+    }
+}
+
+@Composable fun ItemRow(i: Item, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(i.img, i.name, Modifier.size(width = 44.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)).background(SURF), contentScale = if (i.type == "live") ContentScale.Fit else ContentScale.Crop)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(i.name, color = TXT, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val m = i.meta()
+            Text(if (m == "En direct") tr(m) else m, color = MUT, fontSize = 11.sp)
+        }
+    }
+}
+
+// Affiche une liste de contenus selon la vue (0 carrousels/grille, 1 titres seuls) et le filtre choisis
+@Composable fun ItemsView(items: List<Item>, filter: Int, view: Int, scale: Float, keep: Boolean, pick: (Item) -> Unit) {
+    val shown = remember(items, filter, keep) {
+        if (keep) items else when (filter) {
+            2 -> items.sortedByDescending { it.rating }
+            4 -> items.sortedBy { it.name.lowercase() }
+            5 -> items.filter { it.year > 0 }.sortedBy { it.year } + items.filter { it.year == 0 }
+            else -> items.sortedByDescending { it.added }
+        }
+    }
+    if (filter == 3 && !keep) {
+        val g = remember(items) { items.byYear() }
+        LazyColumn {
+            g.forEach { (y, l) ->
+                if (view == 0) item { Section(y, l.take(60), 0, scale, null, pick) }
+                else {
+                    item { Text(tr(y), color = TEAL, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
+                    items(l.take(60)) { ItemRow(it) { pick(it) } }
+                }
+            }
+        }
+    } else if (shown.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("Aucun résultat"), color = MUT) }
+    else if (view == 1) LazyColumn { items(shown.take(600)) { ItemRow(it) { pick(it) } } }
+    else Grid(shown.take(600), pick)
+}
+
 @Composable fun Catalog(kind: String, data: Map<String, List<Item>>?, recent: List<Recent>, initialCat: String?, prefs: Prefs, pick: (Item) -> Unit) {
     val vod = kind != "live"
-    var filter by remember { mutableIntStateOf((prefs.get("filter", "0").toIntOrNull() ?: 0).let { if (!vod && it > 1) 0 else it }) }
-    var menu by remember { mutableStateOf(false) }
+    var view by remember { mutableIntStateOf(prefs.get("view", "0").toIntOrNull() ?: 0) }
+    var filter by remember { mutableIntStateOf((prefs.get("flt", "0").toIntOrNull() ?: 0).let { if (!vod && it != 0 && it != 4) 0 else it }) }
     var cat by remember { mutableStateOf(initialCat) }
     var group by remember { mutableStateOf(false) }
     BackHandler(enabled = cat != null || group) { if (cat != null) cat = null else group = false }
@@ -617,47 +703,35 @@ class MainActivity : ComponentActivity() {
     val normal: Map<String, List<Item>> = remember(d) { d?.filterKeys { !vod || !isArab(it) } ?: emptyMap() }
     val latest: List<Item> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).filter { it.added > 0 }.arranged(1).take(50) else emptyList() }
     val arabAll: List<Item> = remember(arabMap) { arabMap.values.flatten() }
-    val years: Map<String, List<Item>> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).byYear() else emptyMap() }
-    val best: List<Item> = remember(d) { if (vod) (d?.values?.flatten() ?: emptyList()).filter { it.rating > 0 }.arranged(2).take(300) else emptyList() }
-    fun itemsOf(name: String): List<Item> = if (group) (d?.get(name) ?: emptyList()) else when {
-        filter == 3 -> years[name] ?: emptyList()
-        name == "Récemment regardés" -> rec
-        name == "Derniers ajouts" -> latest
-        name == "Arabe" -> arabAll
+    val all: List<Item> = remember(d) { d?.values?.flatten() ?: emptyList() }
+    fun itemsOf(name: String): List<Item> = if (group) (d?.get(name) ?: emptyList()) else when (name) {
+        "Récemment regardés" -> rec
+        "Derniers ajouts" -> latest
+        "Arabe" -> arabAll
         else -> d?.get(name) ?: emptyList()
     }
     val c = cat
-    val labels = listOf("Carrousels", "Titres seuls", "Meilleures notes", "Par année")
-    val rows = if (filter == 1) 1 else 0
+    val title = when (kind) { "movie" -> "Films"; "series" -> "Séries"; else -> "Live" }
     Column(Modifier.fillMaxSize()) {
-        if (c == null && !group) {
-            Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
-                Pill(tr("Filtre") + " : " + tr(labels[filter]) + "  ▾", true) { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    labels.forEachIndexed { i, l ->
-                        if (vod || i < 2) DropdownMenuItem(text = { Text(tr(l)) }, onClick = { filter = i; menu = false; cat = null; group = false })
-                    }
-                }
-            }
-        } else Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ if (cat != null) cat = null else group = false }) { Text(tr("‹ Retour"), color = TEAL) }
-            Text(tr(c ?: "Arabe"), color = TXT, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Row(Modifier.fillMaxWidth().padding(start = if (c != null || group) 8.dp else 20.dp, end = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (c != null || group) {
+                TextButton({ if (cat != null) cat = null else group = false }) { Text(tr("‹ Retour"), color = TEAL) }
+                Text(tr(c ?: "Arabe"), color = TXT, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            } else Text(tr(title), color = TXT, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+            Toolbar(view, filter, vod, { view = it }, { filter = it })
         }
         when {
             d == null -> Loader()
-            c != null -> {
-                val base = itemsOf(c)
-                Grid(if (vod && filter != 3 && c != "Récemment regardés" && c != "Derniers ajouts") base.arranged(1) else base, pick)
-            }
-            group -> LazyColumn { arabMap.forEach { (k, l) -> item { Section(k, l.arranged(1).take(60), rows, scale, { cat = k }, pick) } } }
+            c != null -> ItemsView(itemsOf(c), filter, view, scale, c == "Récemment regardés" && filter <= 1, pick)
             d.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("Aucun contenu"), color = MUT) }
-            vod && filter == 2 -> Grid(best, pick)
-            vod && filter == 3 -> LazyColumn { years.forEach { (k, l) -> item { Section(k, l.take(40), 0, scale, { cat = k }, pick) } } }
+            group -> if (filter == 0) LazyColumn { arabMap.forEach { (k, l) -> item { Section(k, l.arranged(1).take(60), view, scale, { cat = k }, pick) } } }
+                     else ItemsView(arabAll, filter, view, scale, false, pick)
+            filter != 0 -> ItemsView(all, filter, view, scale, false, pick)
             else -> LazyColumn {
-                if (rec.isNotEmpty()) item { Section("Récemment regardés", rec.take(30), rows, scale, { cat = "Récemment regardés" }, pick) }
-                if (latest.isNotEmpty()) item { Section("Derniers ajouts", latest.take(30), rows, scale, { cat = "Derniers ajouts" }, pick) }
-                if (arabAll.isNotEmpty()) item { Section("Arabe", arabAll.arranged(1).take(30), rows, scale, { group = true }, pick) }
-                normal.forEach { (k, l) -> item { Section(k, if (vod) l.arranged(1).take(60) else l.take(60), rows, scale, { cat = k }, pick) } }
+                if (rec.isNotEmpty()) item { Section("Récemment regardés", rec.take(30), view, scale, { cat = "Récemment regardés" }, pick) }
+                if (latest.isNotEmpty()) item { Section("Derniers ajouts", latest.take(30), view, scale, { cat = "Derniers ajouts" }, pick) }
+                if (arabAll.isNotEmpty()) item { Section("Arabe", arabAll.arranged(1).take(30), view, scale, { group = true }, pick) }
+                normal.forEach { (k, l) -> item { Section(k, if (vod) l.arranged(1).take(60) else l.take(60), view, scale, { cat = k }, pick) } }
             }
         }
     }
@@ -794,8 +868,10 @@ fun tr0(s: String) = s
         }
         SCard("Langue") { Choice(listOf("fr" to "Français", "en" to "English", "ar" to "العربية"), prefs.get("lang", "fr")) { prefs.set("lang", it) } }
         SCard("Affichage") {
+            SLabel("Vue par défaut")
+            Choice(listOf("0" to "Carrousels", "1" to "Titres seuls"), prefs.get("view", "0")) { prefs.set("view", it) }
             SLabel("Filtre par défaut")
-            Choice(listOf("0" to "Carrousels", "1" to "Titres seuls", "2" to "Meilleures notes", "3" to "Par année"), prefs.get("filter", "0")) { prefs.set("filter", it) }
+            Choice(listOf("0" to "Par catégorie", "1" to "Derniers ajoutés", "2" to "Meilleures notes", "3" to "Par année", "4" to "Ordre A → Z", "5" to "Plus anciens d’abord"), prefs.get("flt", "0")) { prefs.set("flt", it) }
             SLabel("Taille des vignettes")
             Choice(listOf("0" to "Petite", "1" to "Normale", "2" to "Grande"), prefs.get("thumb", "1")) { prefs.set("thumb", it) }
         }
@@ -950,12 +1026,6 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
         if (buffering || status.isNotEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(color = TEAL)
             if (status.isNotEmpty()) Text(tr(status), color = TXT, fontSize = 12.sp)
-        }
-        if (!panel) Row(Modifier.align(Alignment.TopStart).padding(16.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x99000000)).clickable { panel = true; view = 0 }
-            .padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("☰", color = TXT, fontSize = 18.sp)
-            Spacer(Modifier.width(10.dp))
-            Text(cur.name, color = TXT, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
         }
         if (panel) Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(300.dp).background(Color(0xF2090E14)).pointerInput(Unit) { detectTapGestures { } }) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
