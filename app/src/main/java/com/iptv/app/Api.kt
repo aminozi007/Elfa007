@@ -19,6 +19,8 @@ data class Item(val id: String, val name: String, val img: String, val cat: Stri
 data class Info(val plot: String = "", val year: String = "", val genre: String = "", val episodes: List<Pair<String, String>> = emptyList(),
                 val release: String = "", val director: String = "", val cast: String = "", val duration: String = "")
 
+data class Account(val status: String, val exp: Long, val maxCon: String, val active: String)
+
 class Api(val base: String, val u: String, val p: String) {
     private fun http(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -48,12 +50,22 @@ class Api(val base: String, val u: String, val p: String) {
     fun candidates(url: String): List<String> {
         val out = mutableListOf(url)
         if (url.endsWith(".m3u8")) out.add(url.removeSuffix(".m3u8") + ".ts")
+        if (url.endsWith(".ts") && url.contains("/live/")) out.add(url.removeSuffix(".ts") + ".m3u8")
         for (k in listOf("/live/", "/movie/", "/series/")) if (url.startsWith(base + k)) {
             val rest = url.removePrefix(base + k)
             out.add("$base/$rest")
             if (k == "/live/") out.add("$base/${rest.substringBeforeLast('.')}")
         }
         return out
+    }
+
+    fun playUrls(i: Item, preferTs: Boolean = false): List<String> =
+        candidates(if (i.type == "live" && preferTs) "$base/live/$u/$p/${i.id}.ts" else url(i))
+
+    fun account(): Account {
+        val ui = JSONObject(http("$base/player_api.php?username=$u&password=$p")).optJSONObject("user_info")
+        return Account(ui?.optString("status") ?: "", ui?.optString("exp_date")?.toLongOrNull() ?: 0L,
+            ui?.optString("max_connections") ?: "", ui?.optString("active_cons") ?: "")
     }
 
     fun url(i: Item) = if (i.type == "live") "$base/live/$u/$p/${i.id}.m3u8" else "$base/movie/$u/$p/${i.id}.${i.ext}"
@@ -113,3 +125,6 @@ fun Item.stars(): String = if (rating > 0) "%.1f".format(Locale.FRANCE, rating) 
 fun Item.meta(): String = if (type == "live") "En direct" else listOfNotNull(
     if (added > 0) SimpleDateFormat("dd/MM/yy").format(Date(added * 1000)) else null,
     stars().ifBlank { null }?.let { "$it ★" }).joinToString(" · ")
+
+private val ADULT = Regex("(?i)(xxx|adult|porn|18\\s*\\+|\\+\\s*18|erotic|[ée]rotique|nsfw|\\bsex(e|y)?\\b)|للكبار")
+fun isAdult(cat: String): Boolean = ADULT.containsMatchIn(cat)
