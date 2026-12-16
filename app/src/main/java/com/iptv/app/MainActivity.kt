@@ -24,13 +24,14 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -85,7 +86,7 @@ val SYN = Color(0xFFC0CBD4)
 val HEART = Color(0xFFFF6687)
 val ONTEAL = Color(0xFF071419)
 
-data class Play(val item: Item, val urls: List<String>, val ep: String = "")
+data class Play(val item: Item, val urls: List<String>, val ep: String = "", val list: List<Pair<String, String>> = emptyList())
 data class Recent(val item: Item, val url: String, val ep: String)
 
 // ---------- Langues (le français est la langue source) ----------
@@ -130,7 +131,9 @@ private val TRL = listOf(
     Triple("Catégories", "Categories", "الفئات"), Triple("Reconnexion…", "Reconnecting…", "جارٍ إعادة الاتصال…"), Triple("Filtre", "Filter", "تصفية"),
     Triple("Filtre par défaut", "Default filter", "التصفية الافتراضية"), Triple("Par année", "By year", "حسب السنة"), Triple("Année inconnue", "Unknown year", "سنة غير معروفة"),
     Triple("Par catégorie", "By category", "حسب الفئة"), Triple("Derniers ajoutés", "Recently added", "المضافة مؤخرًا"), Triple("Ordre A → Z", "A → Z order", "ترتيب أ → ي"),
-    Triple("Plus anciens d’abord", "Oldest first", "الأقدم أولاً"), Triple("Vue par défaut", "Default view", "العرض الافتراضي"), Triple("Vue", "View", "العرض")
+    Triple("Plus anciens d’abord", "Oldest first", "الأقدم أولاً"), Triple("Vue par défaut", "Default view", "العرض الافتراضي"), Triple("Vue", "View", "العرض"), Triple("Audio", "Audio", "الصوت"), Triple("Sous-titres", "Subtitles", "الترجمة"),
+    Triple("Désactivés", "Off", "إيقاف"), Triple("Importer un fichier .srt / .vtt", "Import .srt / .vtt file", "استيراد ملف ترجمة"),
+    Triple("Aucune piste disponible", "No track available", "لا يوجد مسار"), Triple("Fermer", "Close", "إغلاق")
 )
 private val EN = TRL.associate { it.first to it.second }
 private val AR = TRL.associate { it.first to it.third }
@@ -267,12 +270,12 @@ class MainActivity : ComponentActivity() {
         if (prefs.bool("external", false)) { store.addRecent(Recent(p.item, p.urls[0], p.ep)); openExternal(ctx, p.urls[0]) } else playing = p
     }
     CompositionLocalProvider(LocalLang provides lang, LocalLayoutDirection provides (if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr)) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout).imePadding()) {
+        Box(Modifier.fillMaxSize().imePadding()) {
             val a = api
-            if (a == null) Login(store) { api = it }
+            if (a == null) Box(Modifier.windowInsetsPadding(WindowInsets.displayCutout)) { Login(store) { api = it } }
             else key(a.base, a.u, a.p) { Shell(a, store, prefs, recent, top, launch, { api = it }, { hist++ }) { store.forget(); api = null } }
             val pl = playing
-            if (pl != null) PlayerScreen(pl, store, prefs) { playing = null }
+            if (pl != null) key(pl) { PlayerScreen(pl, store, prefs, { u -> api?.candidates(u) ?: listOf(u) }, { playing = it }) { playing = null } }
             if (splash) Splash { splash = false }
         }
     }
@@ -434,37 +437,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun TopBar(onSearch: () -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(TEAL))
-                Spacer(Modifier.width(8.dp))
-                Text("NOVA+", color = TXT, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-            Box(Modifier.size(38.dp).clip(CircleShape).background(SURF).clickable(onClick = onSearch), Alignment.Center) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = TXT, modifier = Modifier.size(22.dp))
+@Composable fun TopBar(title: String, go: (Int) -> Unit, onSearch: () -> Unit, tools: @Composable () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            ToolIcon(Icons.Rounded.Menu, false, "Menu") { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                listOf("Profil" to 5, "Paramètres" to 6, "Ma liste" to 4).forEach { (l, id) -> DropdownMenuItem({ Text(tr(l)) }, { menu = false; go(id) }) }
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.5.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, TEAL, TEAL, Color.Transparent))))
-    }
-}
-
-@Composable fun TabsRow(screen: Int, onTab: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Accueil", "Live", "Films", "Séries").forEachIndexed { i, n ->
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (screen == i) SEL else SURF).clickable { onTab(i) }.padding(vertical = 10.dp), Alignment.Center) {
-                Text(tr(n), color = if (screen == i) TEAL else MUT, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
+        Text(tr(title), color = TXT, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolIcon(Icons.Rounded.Search, false, tr("Rechercher"), onSearch)
+            tools()
         }
     }
 }
 
 @Composable fun BottomNav(active: Int, go: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(54.dp).background(NAV), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-        listOf(Triple(Icons.Rounded.Home, "Accueil", 0), Triple(Icons.Rounded.LiveTv, "Live", 1), Triple(Icons.Rounded.Bookmark, "Ma liste", 4), Triple(Icons.Rounded.Person, "Profil", 5)).forEach { (ic, n, id) ->
-            Box(Modifier.weight(1f).fillMaxHeight().clickable { go(id) }, Alignment.Center) {
-                Icon(ic, contentDescription = tr(n), tint = if (id == active) TEAL else MUT, modifier = Modifier.size(26.dp))
+    Row(Modifier.fillMaxWidth().height(58.dp).background(NAV), verticalAlignment = Alignment.CenterVertically) {
+        listOf(Icons.Rounded.Home to "Accueil", Icons.Rounded.LiveTv to "Live", Icons.Rounded.Movie to "Films", Icons.Rounded.VideoLibrary to "Séries").forEachIndexed { id, (ic, n) ->
+            val col = if (id == active) TEAL else MUT
+            Column(Modifier.weight(1f).fillMaxHeight().clickable { go(id) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                Icon(ic, null, tint = col, modifier = Modifier.size(24.dp))
+                Text(tr(n), color = col, fontSize = 11.sp, maxLines = 1)
             }
         }
     }
@@ -484,6 +480,9 @@ class MainActivity : ComponentActivity() {
     var query by remember { mutableStateOf("") }
     var favs by remember { mutableStateOf(store.favs()) }
     var pendingCat by remember { mutableStateOf<String?>(null) }
+    var view by remember { mutableIntStateOf(prefs.get("view", "0").toIntOrNull() ?: 0) }
+    val filters = remember { mutableStateMapOf<Int, Int>() }
+    fun defFilter(sc: Int) = (prefs.get("flt", "0").toIntOrNull() ?: 0).let { if (sc == 1 && it != 4) 0 else it }
     LaunchedEffect(a, reload) { movies = null; movies = withContext(Dispatchers.IO) { runCatching { a.load("movie") }.getOrDefault(emptyMap()) } }
     LaunchedEffect(a, reload) { series = null; series = withContext(Dispatchers.IO) { runCatching { a.load("series") }.getOrDefault(emptyMap()) } }
     LaunchedEffect(a, reload) { live = null; live = withContext(Dispatchers.IO) { runCatching { a.load("live") }.getOrDefault(emptyMap()) } }
@@ -520,12 +519,14 @@ class MainActivity : ComponentActivity() {
         if (screen >= 4 || sel != null) { goTo(0, null); searching = true } else { searching = !searching; if (!searching) query = "" }
     }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().background(BG)) {
-            TopBar(onSearch)
+        Column(Modifier.fillMaxSize().background(BG).windowInsetsPadding(WindowInsets.displayCutout)) {
+            val title = listOf("Accueil", "Live", "Films", "Séries", "Ma liste", "Profil", "Paramètres")[screen]
+            TopBar(title, { goTo(it, null) }, onSearch) {
+                if (s0 == null && screen in 1..3) Toolbar(view, filters[screen] ?: defFilter(screen), screen != 1, { view = it }, { filters[screen] = it })
+            }
             Box(Modifier.weight(1f)) {
                 if (s0 != null) Detail(a, s0, favs.any { it.id == s0.id && it.type == s0.type }, ts, { store.toggle(s0); favs = store.favs() }, play) { sel = null }
                 else if (screen < 4) Column(Modifier.fillMaxSize()) {
-                    TabsRow(screen) { goTo(it, null) }
                     if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                         placeholder = { Text(tr("Rechercher")) }, singleLine = true)
                     Box(Modifier.weight(1f)) {
@@ -539,23 +540,22 @@ class MainActivity : ComponentActivity() {
                         }
                         else when (screen) {
                             0 -> HomeContent(a, store, fm, fs, fl, recent, top, ts, pick, play, playLive, { s, c -> goTo(s, c) })
-                            1 -> key(1) { Catalog("live", fl, recent, pendingCat, prefs, pick) }
-                            2 -> key(2) { Catalog("movie", fm, recent, pendingCat, prefs, pick) }
-                            else -> key(3) { Catalog("series", fs, recent, pendingCat, prefs, pick) }
+                            1 -> key(1) { Catalog("live", fl, recent, pendingCat, prefs, view, filters[1] ?: defFilter(1), pick) }
+                            2 -> key(2) { Catalog("movie", fm, recent, pendingCat, prefs, view, filters[2] ?: defFilter(2), pick) }
+                            else -> key(3) { Catalog("series", fs, recent, pendingCat, prefs, view, filters[3] ?: defFilter(3), pick) }
                         }
                     }
                 }
                 else if (screen == 4) Column(Modifier.fillMaxSize()) {
-                    Text(tr("Ma liste"), color = TXT, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 16.dp))
                     Grid(favs, pick)
                 }
                 else if (screen == 5) ProfilePage(a, { goTo(it, null) }, logout)
                 else SettingsPage(a, store, prefs, onApi, { reload++ }, { favs = store.favs(); onHistory() }) { screen = 5 }
             }
-            BottomNav(when (screen) { 1 -> 1; 4 -> 4; 5, 6 -> 5; else -> 0 }) { goTo(it, null) }
+            BottomNav(screen) { goTo(it, null) }
         }
         val ls = liveSel
-        if (ls != null) LivePlayer(a, store, prefs, fl ?: emptyMap(), ls) { liveSel = null; onHistory() }
+        if (ls != null) LivePlayer(a, store, prefs, fl ?: emptyMap(), ls, { liveSel = null; onHistory(); goTo(0, null) }) { liveSel = null; onHistory() }
     }
 }
 
@@ -629,17 +629,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Toolbar(view: Int, filter: Int, vod: Boolean, setView: (Int) -> Unit, setFilter: (Int) -> Unit) {
-    var m1 by remember { mutableStateOf(false) }
     var m2 by remember { mutableStateOf(false) }
-    val views = listOf("Carrousels", "Titres seuls")
     val filters = listOf("Par catégorie", "Derniers ajoutés", "Meilleures notes", "Par année", "Ordre A → Z", "Plus anciens d’abord")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box {
-            ToolIcon(Icons.Rounded.Visibility, false, "Vue") { m1 = true }
-            DropdownMenu(expanded = m1, onDismissRequest = { m1 = false }) {
-                views.forEachIndexed { i, l -> DropdownMenuItem(text = { Text(tr(l), color = if (i == view) TEAL else TXT) }, onClick = { setView(i); m1 = false }) }
-            }
-        }
+        ToolIcon(Icons.Rounded.Visibility, view == 1, tr("Vue")) { setView(1 - view) }
         Box {
             ToolIcon(Icons.Rounded.FilterAlt, filter != 0, "Filtre") { m2 = true }
             DropdownMenu(expanded = m2, onDismissRequest = { m2 = false }) {
@@ -689,10 +682,8 @@ class MainActivity : ComponentActivity() {
     else Grid(shown.take(600), pick)
 }
 
-@Composable fun Catalog(kind: String, data: Map<String, List<Item>>?, recent: List<Recent>, initialCat: String?, prefs: Prefs, pick: (Item) -> Unit) {
+@Composable fun Catalog(kind: String, data: Map<String, List<Item>>?, recent: List<Recent>, initialCat: String?, prefs: Prefs, view: Int, filter: Int, pick: (Item) -> Unit) {
     val vod = kind != "live"
-    var view by remember { mutableIntStateOf(prefs.get("view", "0").toIntOrNull() ?: 0) }
-    var filter by remember { mutableIntStateOf((prefs.get("flt", "0").toIntOrNull() ?: 0).let { if (!vod && it != 0 && it != 4) 0 else it }) }
     var cat by remember { mutableStateOf(initialCat) }
     var group by remember { mutableStateOf(false) }
     BackHandler(enabled = cat != null || group) { if (cat != null) cat = null else group = false }
@@ -711,14 +702,10 @@ class MainActivity : ComponentActivity() {
         else -> d?.get(name) ?: emptyList()
     }
     val c = cat
-    val title = when (kind) { "movie" -> "Films"; "series" -> "Séries"; else -> "Live" }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = if (c != null || group) 8.dp else 20.dp, end = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (c != null || group) {
-                TextButton({ if (cat != null) cat = null else group = false }) { Text(tr("‹ Retour"), color = TEAL) }
-                Text(tr(c ?: "Arabe"), color = TXT, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
-            } else Text(tr(title), color = TXT, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
-            Toolbar(view, filter, vod, { view = it }, { filter = it })
+        if (c != null || group) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ if (cat != null) cat = null else group = false }) { Text(tr("‹ Retour"), color = TEAL) }
+            Text(tr(c ?: "Arabe"), color = TXT, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
             d == null -> Loader()
@@ -775,7 +762,7 @@ class MainActivity : ComponentActivity() {
                 if (inf.episodes.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("Épisodes"), color = TXT, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     inf.episodes.forEach { (t, u) ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CARD).clickable { play(Play(s, a.candidates(u), t)) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CARD).clickable { play(Play(s, a.candidates(u), t, inf.episodes)) }.padding(horizontal = 14.dp, vertical = 12.dp),
                             Arrangement.SpaceBetween, Alignment.CenterVertically) {
                             Text(t, color = TXT, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text("▶", color = TEAL, fontSize = 11.sp)
@@ -799,7 +786,6 @@ fun tr0(s: String) = s
         tr("Expire le") to (if (ac.exp > 0) SimpleDateFormat("dd/MM/yyyy").format(Date(ac.exp * 1000)) else tr("Illimitée")),
         tr("Connexions") to "${ac.active}/${ac.maxCon}") else emptyList())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tr("Profil"), color = TXT, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
         InfoCard(rows)
         ActionBtn(tr("Paramètres") + "  ›", SURF, TXT) { go(6) }
         ActionBtn(tr("Se déconnecter"), SURF, TXT, logout)
@@ -910,7 +896,7 @@ fun userAgent(prefs: Prefs): String = when (prefs.get("ua", "vlc")) {
 
 fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
     val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
-    val msf = DefaultMediaSourceFactory(http).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+    val msf = DefaultMediaSourceFactory(DefaultDataSource.Factory(ctx, http)).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
     return ExoPlayer.Builder(ctx).setMediaSourceFactory(msf).build()
 }
 
@@ -923,7 +909,7 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
     }
 }
 
-@Composable fun PlayerScreen(p: Play, store: Store, prefs: Prefs, close: () -> Unit) {
+@Composable fun PlayerScreen(p: Play, store: Store, prefs: Prefs, variants: (String) -> List<String>, change: (Play) -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current
     val urls = p.urls
     val url = urls[0]
@@ -958,8 +944,17 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
     LaunchedEffect(Unit) { while (true) { delay(5000); save() } }
     DisposableEffect(Unit) { onDispose { save(); ex.release() } }
     BackHandler(onBack = close)
+    var show by remember { mutableStateOf(true) }
+    var touch by remember { mutableIntStateOf(0) }
+    var resize by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_ZOOM) }
+    LaunchedEffect(show, touch) { if (show) { delay(6000); if (ex.isPlaying) show = false } }
+    val ep = p.list.indexOfFirst { it.first == p.ep }
+    fun jump(k: Int): (() -> Unit)? = p.list.getOrNull(k)?.takeIf { ep >= 0 }?.let { (t, u) -> { change(Play(p.item, variants(u), t, p.list)) } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView({ PlayerView(it).apply { player = ex; keepScreenOn = true } }, Modifier.fillMaxSize())
+        AndroidView({ PlayerView(it).apply { player = ex; useController = false; keepScreenOn = true } }, Modifier.fillMaxSize()) { it.resizeMode = resize }
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { show = !show } })
+        if (show && err.isEmpty()) Controls(ex, listOf(p.item.name, p.ep).filter { it.isNotBlank() }.joinToString(" · "), live, jump(ep - 1), jump(ep + 1),
+            close, null, null, { resize = nextResize(resize) }, { touch++ }, Modifier.fillMaxSize())
         if (buffering && err.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center), color = TEAL)
         if (err.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tr("Lecture impossible"), color = RED, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -983,7 +978,8 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
 }
 
 // Mode Live : lecture continue, changement de chaîne ou de catégorie sans quitter le direct
-@Composable fun LivePlayer(a: Api, store: Store, prefs: Prefs, live: Map<String, List<Item>>, start: Item, close: () -> Unit) {
+@Composable fun LivePlayer(a: Api, store: Store, prefs: Prefs, live: Map<String, List<Item>>, start: Item, home: () -> Unit, close: () -> Unit) {
+    var resize by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_ZOOM) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ts = prefs.get("livefmt", "m3u8") == "ts"
@@ -1020,21 +1016,32 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
     }
     LaunchedEffect(Unit) { store.bumpLive(start); store.addRecent(Recent(start, urls[0], "")); load(0) }
     BackHandler { if (panel) { if (view == 0) view = 1 else panel = false } else close() }
+    fun step(d: Int) {
+        val l = live[cur.cat] ?: return
+        val k = l.indexOfFirst { it.id == cur.id }
+        if (k >= 0) tune(l[(k + d + l.size) % l.size])
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView({ PlayerView(it).apply { player = ex; useController = false; keepScreenOn = true } }, Modifier.fillMaxSize())
+        AndroidView({ PlayerView(it).apply { player = ex; useController = false; keepScreenOn = true } }, Modifier.fillMaxSize()) { it.resizeMode = resize }
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { panel = !panel; view = 0 } })
         if (buffering || status.isNotEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(color = TEAL)
             if (status.isNotEmpty()) Text(tr(status), color = TXT, fontSize = 12.sp)
         }
-        if (panel) Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(300.dp).background(Color(0xF2090E14)).pointerInput(Unit) { detectTapGestures { } }) {
+        if (panel) Row(Modifier.fillMaxSize()) {
+          Column(Modifier.fillMaxHeight().fillMaxWidth(0.4f).background(Color(0xF2090E14)).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start)).pointerInput(Unit) { detectTapGestures { } }) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = home).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Home, null, tint = TEAL)
+                Spacer(Modifier.width(10.dp))
+                Text(tr("Accueil"), color = TEAL, fontWeight = FontWeight.Bold)
+            }
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (view == 0) Text("‹", color = TEAL, fontSize = 30.sp, modifier = Modifier.clickable { view = 1 }.padding(end = 12.dp))
                 Text(if (view == 0) cat else tr("Catégories"), color = TXT, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text("✕", color = MUT, fontSize = 18.sp, modifier = Modifier.clickable { panel = false })
             }
             LazyColumn(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (view == 0) items(live[cat] ?: emptyList()) { ch -> ChannelRow(ch, ch.id == cur.id) { tune(ch); panel = false } }
+                if (view == 0) items(live[cat] ?: emptyList()) { ch -> ChannelRow(ch, ch.id == cur.id) { tune(ch) } }
                 else items(live.keys.toList()) { k ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (k == cat) SEL else Color.Transparent).clickable { cat = k; view = 0 }.padding(14.dp),
                         Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -1044,5 +1051,98 @@ fun buildPlayer(ctx: Context, ua: String): ExoPlayer {
                 }
             }
         }
+          Box(Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures { panel = false } }) {
+              Controls(ex, cur.name, true, { step(-1) }, { step(1) }, close, home, { view = if (view == 0) 1 else 0 }, { resize = nextResize(resize) }, {}, Modifier.fillMaxSize())
+          }
+        }
+    }
+}
+
+fun nextResize(m: Int) = when (m) {
+    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    else -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+}
+
+fun clock(ms: Long): String { val t = ms / 1000; return "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) }
+
+@Composable fun Ctl(ic: ImageVector, desc: String, on: Boolean = true, click: () -> Unit) {
+    IconButton(click, enabled = on) { Icon(ic, desc, tint = if (on) TXT else MUT, modifier = Modifier.size(30.dp)) }
+}
+
+// Contrôleur commun au direct, aux films et aux séries
+@Composable fun Controls(ex: ExoPlayer, title: String, live: Boolean, prev: (() -> Unit)?, next: (() -> Unit)?, back: () -> Unit,
+                         home: (() -> Unit)?, list: (() -> Unit)?, aspect: () -> Unit, touched: () -> Unit, modifier: Modifier) {
+    var playing by remember { mutableStateOf(ex.playWhenReady) }
+    var pos by remember { mutableLongStateOf(ex.currentPosition) }
+    var dur by remember { mutableLongStateOf(0L) }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    var tracks by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(ex) { while (true) { playing = ex.playWhenReady; pos = ex.currentPosition; dur = ex.duration.coerceAtLeast(0L); delay(500) } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val item = ex.currentMediaItem
+        if (uri != null && item != null) {
+            val vtt = uri.toString().endsWith(".vtt", true)
+            val sub = MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(if (vtt) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).setLabel("Fichier importé").build()
+            val at = ex.currentPosition
+            ex.trackSelectionParameters = ex.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            ex.setMediaItem(item.buildUpon().setSubtitleConfigurations(listOf(sub)).build(), at); ex.prepare()
+        }
+    }
+    Box(modifier.background(Color(0x66000000)).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End)).padding(8.dp)) {
+        Row(Modifier.align(Alignment.TopStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Ctl(Icons.Rounded.ArrowBack, tr("Retour"), click = back)
+            Text(title, color = TXT, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (home != null) Ctl(Icons.Rounded.Home, tr("Accueil"), click = home)
+            if (list != null) Ctl(Icons.Rounded.List, tr("Catégories"), click = list)
+        }
+        Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (!live || prev != null) Ctl(Icons.Rounded.SkipPrevious, "Précédent", prev != null) { prev?.invoke() }
+            if (!live) Ctl(Icons.Rounded.Replay10, "-10 s") { ex.seekTo((ex.currentPosition - 10000).coerceAtLeast(0)); touched() }
+            Ctl(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Lecture / pause") {
+                if (ex.playWhenReady) ex.pause() else { if (live) ex.seekToDefaultPosition(); ex.play() }
+                playing = ex.playWhenReady; touched()
+            }
+            if (!live) Ctl(Icons.Rounded.Forward10, "+10 s") { ex.seekTo(ex.currentPosition + 10000); touched() }
+            if (!live || next != null) Ctl(Icons.Rounded.SkipNext, "Suivant", next != null) { next?.invoke() }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            if (!live && dur > 0) {
+                Slider(drag ?: (pos.toFloat() / dur).coerceIn(0f, 1f), { drag = it; touched() },
+                    onValueChangeFinished = { drag?.let { ex.seekTo((it * dur).toLong()) }; drag = null })
+                Text("${clock(pos)} / ${clock(dur)}", color = TXT, fontSize = 11.sp)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                Ctl(Icons.Rounded.Audiotrack, tr("Audio")) { tracks = C.TRACK_TYPE_AUDIO; touched() }
+                Ctl(Icons.Rounded.Subtitles, tr("Sous-titres")) { tracks = C.TRACK_TYPE_TEXT; touched() }
+                Ctl(Icons.Rounded.AspectRatio, "Format") { aspect(); touched() }
+            }
+        }
+    }
+    tracks?.let { type ->
+        val text = type == C.TRACK_TYPE_TEXT
+        fun apply(off: Boolean, o: TrackSelectionOverride?) {
+            val b = ex.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, off)
+            if (o != null) b.addOverride(o)
+            ex.trackSelectionParameters = b.build(); tracks = null
+        }
+        val groups = ex.currentTracks.groups.filter { it.type == type }
+        AlertDialog(onDismissRequest = { tracks = null }, title = { Text(tr(if (text) "Sous-titres" else "Audio")) },
+            confirmButton = { TextButton({ tracks = null }) { Text(tr("Fermer")) } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (text) TextButton({ apply(true, null) }) { Text(tr("Désactivés")) }
+                    if (groups.isEmpty()) Text(tr("Aucune piste disponible"), color = MUT)
+                    groups.forEach { g ->
+                        for (k in 0 until g.length) if (g.isTrackSupported(k)) {
+                            val f = g.getTrackFormat(k)
+                            val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: "Piste ${k + 1}"
+                            TextButton({ apply(false, TrackSelectionOverride(g.mediaTrackGroup, k)) }) { Text((if (g.isTrackSelected(k)) "✓ " else "") + name) }
+                        }
+                    }
+                    if (text && !live) TextButton({ tracks = null; pick.launch(arrayOf("*/*")) }) { Text(tr("Importer un fichier .srt / .vtt")) }
+                }
+            })
     }
 }
