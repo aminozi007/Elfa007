@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=1920"><title>NOVA+</title>
+<style>
+body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#090E14;color:#F4F7FA;font:26px sans-serif}
+.f{box-sizing:border-box;border:4px solid transparent;border-radius:12px;background:#111D28;padding:12px 18px;cursor:pointer}
+.f.on{border-color:#34D6C3;background:#173A3B}
+#login{width:800px;margin:160px auto}
+#login input{display:block;width:100%;margin:14px 0;color:#F4F7FA;font-size:28px}
+#tabs{display:flex;padding:28px 40px 16px}
+#tabs>div{margin-right:14px}
+#cats,#grid{position:absolute;top:130px;bottom:30px;overflow:hidden}
+#cats{left:40px;width:360px}
+#cats>div{margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#grid{left:430px;right:30px;display:flex;flex-wrap:wrap;align-content:flex-start}
+.card{width:228px;height:380px;margin:0 8px 14px 0;padding:6px;overflow:hidden;font-size:22px}
+.card img{width:100%;height:300px;object-fit:contain;display:block}
+.row{width:100%;margin-bottom:8px}
+#player{position:fixed;left:0;top:0;width:1920px;height:1080px}
+#osd{position:fixed;left:40px;bottom:40px;padding:16px 26px;background:rgba(9,14,20,.85);border-radius:12px}
+.hide{display:none!important}
+.titles .card{width:100%;height:auto;margin-bottom:6px}.titles img{display:none}.s .card{width:175px;height:300px}.s img{height:225px!important}.l .card{width:278px;height:460px}.l img{height:380px!important}.text{width:100%;white-space:pre-wrap;margin:0 0 16px}#sub{position:fixed;bottom:130px;width:100%;text-align:center;font-size:40px;text-shadow:0 0 6px #000}#search{width:260px;font-size:26px;color:#F4F7FA}</style></head><body>
+<div id="login" class="hide">
+ <h1>NOVA+</h1>
+ <input class="f" id="url" placeholder="URL (http://serveur:port)">
+ <input class="f" id="user" placeholder="Nom d’utilisateur">
+ <input class="f" id="pass" type="password" placeholder="Mot de passe">
+ <div class="f" id="go">Se connecter</div><p id="msg"></p>
+</div>
+<div id="main" class="hide"><div id="tabs"></div><div id="cats"></div><div id="grid"></div></div>
+<object id="player" type="application/avplayer" class="hide"></object>
+<div id="sub"></div><div id="osd" class="hide"></div>
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<script src="app.js"></script>
+</body></html>
